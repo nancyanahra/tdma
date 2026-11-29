@@ -244,6 +244,7 @@ int main(void)
       pkt.src = NODE_ID;
       pkt.origin = NODE_ID;
       pkt.seq = tx_seq++;
+      pkt_set_time(&pkt, sync_now_us());
 
       nrf_write_payload((const uint8_t *)&pkt, NRF24_PAYLOAD_LEN);
 
@@ -279,6 +280,7 @@ int main(void)
     // if the board is the RX board
       nrf_read_reg(NRF_REG_STATUS, &status);
       if( status & NRF_STATUS_RX_DR) {
+        uint32_t t_rx = sync_now_us(); // rx node's clock when it receives the packet
         // copy of radio's 1-byte status register for FIFO info
         uint8_t fifo;
         do {
@@ -294,9 +296,12 @@ int main(void)
               note = relay_packet(pkt) ? " Relay successful" : " Relay failed";
             }
             #endif
-            char msg[64];
-            int len = snprintf(msg, sizeof msg, "RX type=%u src=%u origin=%u seq=%u%s\r\n",
-                              pkt.type, pkt.src, pkt.origin, pkt.seq, note);
+            //timestamp
+            uint32_t ts = pkt_get_time(&pkt);
+            char msg[128];
+            int len = snprintf(msg, sizeof msg, "RX type=%u src=%u origin=%u seq=%u ts=%lu rx=%lu off=%ld%s\r\n",
+                              pkt.type, pkt.src, pkt.origin, pkt.seq,(unsigned long)ts, (unsigned long)t_rx,
+                              (long)(int32_t)(ts - t_rx), note);
             HAL_UART_Transmit(&huart2, (uint8_t *)msg, len, 100);
           }
           nrf_read_reg(NRF_REG_FIFO_STATUS, &fifo); // reads if FIFO is empty or not, but in FIFO
