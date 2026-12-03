@@ -31,6 +31,7 @@
 #include "../../Net/Inc/packet.h"
 #include "../../Radio/Inc/nrf24l01.h"
 #include "../../Net/Inc/sync.h"
+#include "../../Net/Inc/tdma.h"
 
 /* USER CODE END Includes */
 
@@ -41,7 +42,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define NODE_ID 0 // transmitter = 0 and receivers = 1, 2
+#define NODE_ID 2 // transmitter = 0 and receivers = 1, 2
 
 /* USER CODE END PD */
 
@@ -239,6 +240,14 @@ int main(void)
 
     #if NODE_ID == 0
       //uint8_t payload[NRF24_PAYLOAD_LEN] = {1,2,3,4};
+
+      // wait for slot - of a new frame, past the start guard
+      static uint32_t last_frame = 0xFFFFFFFFu;
+      tdma_pos_t pos;
+      do {
+        pos = tdma_position(sync_now_us());
+      } while (pos.slot != 0u || pos.us_into_slot < TDMA_GUARD_US || pos.frame == last_frame);
+      last_frame = pos.frame;
       pkt_t pkt;
       pkt.type = PKT_BEACON;
       pkt.src = NODE_ID;
@@ -258,11 +267,12 @@ int main(void)
       } while (!(status & (NRF_STATUS_TX_DS | NRF_STATUS_MAX_RT)) && (HAL_GetTick() - start)<10);
 
       if (status & NRF_STATUS_TX_DS) {
-        char msg[48];
-        int len = snprintf(msg, sizeof msg, "TX seq=%u t=%lu\r\n",
-                          pkt.seq, (unsigned long)sync_now_us());
-        HAL_UART_Transmit(&huart2, (uint8_t *)msg, len, 100);
-        
+        if ((pkt.seq & 63u) == 0u) {
+          char msg[48];
+          int len = snprintf(msg, sizeof msg, "TX seq=%u t=%lu\r\n",
+                            pkt.seq, (unsigned long)sync_now_us());
+          HAL_UART_Transmit(&huart2, (uint8_t *)msg, len, 100);
+        }
       } else if (status & NRF_STATUS_MAX_RT){
         const char msg[] = "MAX number of retransmits \r\n";
         HAL_UART_Transmit(&huart2, (uint8_t *)msg, sizeof(msg) - 1, 100);
@@ -275,10 +285,11 @@ int main(void)
       }
       //status reg is write 1 to clear
       nrf_write_reg(NRF_REG_STATUS, NRF_STATUS_TX_DS | NRF_STATUS_MAX_RT); //clear both of the TX flags 
-      HAL_Delay(500);
+      
     #else 
     // if the board is the RX board
       nrf_read_reg(NRF_REG_STATUS, &status);
+      static int32_t err_max = 0;
       if( status & NRF_STATUS_RX_DR) {
         uint32_t t_rx = sync_local_us(); // rx node's clock when it receives the packet
         // copy of radio's 1-byte status register for FIFO info
@@ -292,17 +303,21 @@ int main(void)
           if (accept) {
             uint32_t ts = pkt_get_time(&pkt);
             int32_t err = sync_on_beacon(ts, t_rx);
+            int32_t abs_err = (err < 0) ? -err : err;
+            if (abs_err > err_max) err_max = abs_err;
             const char *note = "";
             # if NODE_ID == 1
             if (pkt.src == 0){
               note = relay_packet(pkt) ? " Relay successful" : " Relay failed";
             }
             #endif
-            char msg[128];
-            int len = snprintf(msg, sizeof msg, "RX type=%u src=%u origin=%u seq=%u ts=%lu rx=%lu err=%ld%s\r\n",
-                              pkt.type, pkt.src, pkt.origin, pkt.seq, (unsigned long)ts, (unsigned long)t_rx,
-                              (long)err, note);
-            HAL_UART_Transmit(&huart2, (uint8_t *)msg, len, 100);
+            if ((pkt.seq & 63u) == 0u) {
+              char msg[128];
+              int len = snprintf(msg, sizeof msg, "RX src=%u seq=%u err=%ld max=%ld%s\r\n",
+                                pkt.src, pkt.seq, (long)err, (long)err_max, note);
+              HAL_UART_Transmit(&huart2, (uint8_t *)msg, len, 100);
+              err_max = 0;
+            }
           }
           nrf_read_reg(NRF_REG_FIFO_STATUS, &fifo); // reads if FIFO is empty or not, but in FIFO
         } while (!(fifo & NRF_FIFO_RX_EMPTY)); // if fifo not empty, repeat
