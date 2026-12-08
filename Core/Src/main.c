@@ -78,9 +78,14 @@ static void MX_SPI2_Init(void);
 /* USER CODE BEGIN 0 */
 
 
+static void slot_pin_update(void) {
+  tdma_pos_t p = tdma_position(sync_now_us());
+  HAL_GPIO_WritePin(SLOT_GPIO_Port, SLOT_Pin,
+                    (p.slot < TDMA_SLOTS_PER_FRAME / 2u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+}
+
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
   if (htim->Instance == TIM2){
-    HAL_GPIO_TogglePin(SLOT_GPIO_Port, SLOT_Pin);
   }
 }
 
@@ -237,14 +242,14 @@ int main(void)
     /* USER CODE BEGIN 3 */
 
     uint8_t status;
+    slot_pin_update();
 
     #if NODE_ID == 0
-      //uint8_t payload[NRF24_PAYLOAD_LEN] = {1,2,3,4};
-
       // wait for slot - of a new frame, past the start guard
       static uint32_t last_frame = 0xFFFFFFFFu;
       tdma_pos_t pos;
       do {
+        slot_pin_update();
         pos = tdma_position(sync_now_us());
       } while (pos.slot != 0u || pos.us_into_slot < TDMA_GUARD_US || pos.frame == last_frame);
       last_frame = pos.frame;
@@ -270,7 +275,7 @@ int main(void)
         if ((pkt.seq & 63u) == 0u) {
           char msg[48];
           int len = snprintf(msg, sizeof msg, "TX seq=%u t=%lu\r\n",
-                            pkt.seq, (unsigned long)sync_now_us());
+                            pkt.seq, (unsigned long)pkt_get_time(&pkt));
           HAL_UART_Transmit(&huart2, (uint8_t *)msg, len, 100);
         }
       } else if (status & NRF_STATUS_MAX_RT){
