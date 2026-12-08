@@ -3,7 +3,7 @@
 #include "stm32f446xx.h"
 #include <stdint.h>
 #define SYNC_RX_DELAY_US 0u // delay from sender reading its clock to node noticing
-#define SYNC_APPLY_OFFSET 0
+#define SYNC_APPLY_OFFSET 1
 
 static uint8_t s_node_id;
 static uint32_t s_offset_us = 0; //network time minus local time, but 0 for now
