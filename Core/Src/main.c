@@ -317,9 +317,21 @@ int main(void)
             }
             #endif
             if ((pkt.seq & 63u) == 0u) {
+              static uint8_t have_prev = 0;
+              static uint32_t ts_prev = 0, off_prev = 0;
+              uint32_t off = ts - t_rx;
+              long ppm = 0;
+              if (have_prev) {
+                int32_t d_off = (int32_t)(off - off_prev);
+                uint32_t d_ts = ts - ts_prev;
+                ppm = (long)(((int64_t)d_off * 1000000) / (int64_t)d_ts);
+              }
+              have_prev = 1;
+              ts_prev = ts;
+              off_prev = off;
               char msg[128];
-              int len = snprintf(msg, sizeof msg, "RX src=%u seq=%u err=%ld max=%ld%s\r\n",
-                                pkt.src, pkt.seq, (long)err, (long)err_max, note);
+              int len = snprintf(msg, sizeof msg, "RX src=%u seq=%u err=%ld max=%ld ppm=%ld%s\r\n",
+                                pkt.src, pkt.seq, (long)err, (long)err_max, ppm, note);
               HAL_UART_Transmit(&huart2, (uint8_t *)msg, len, 100);
               err_max = 0;
             }
